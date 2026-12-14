@@ -19,7 +19,13 @@ public final class CsvUtils {
 
   /** CSV parser with the given max column size. */
   public static CsvParser newCsvParser(int maxCharsPerColumn) {
+    return newCsvParser(maxCharsPerColumn, false);
+  }
+
+  /** CSV parser with optional header extraction for named record fields. */
+  public static CsvParser newCsvParser(int maxCharsPerColumn, boolean extractHeader) {
     var s = new CsvParserSettings();
+    s.setHeaderExtractionEnabled(extractHeader);
     s.setMaxCharsPerColumn(maxCharsPerColumn);
     s.setNullValue(null);
     s.setLineSeparatorDetectionEnabled(true);

@@ -20,6 +20,7 @@ import com.github.benmanes.caffeine.cache.LoadingCache;
 import com.google.common.base.Preconditions;
 import com.univocity.parsers.common.IterableResult;
 import com.univocity.parsers.common.ParsingContext;
+import com.univocity.parsers.common.record.Record;
 import com.univocity.parsers.csv.CsvParser;
 import org.catalogueoflife.data.utils.CsvUtils;
 import life.catalogue.api.model.DOI;
@@ -38,7 +39,8 @@ import java.io.File;
 import java.io.IOException;
 import java.net.URI;
 import java.text.SimpleDateFormat;
-import java.time.format.DateTimeFormatter;
+import java.nio.file.Files;
+import java.time.LocalDate;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -71,6 +73,9 @@ public class Generator extends AbstractColdpGenerator {
 
     File dir = new File(sources, "mdd");
     CompressionUtil.decompressFile(dir, sourceFile("mdd.zip"));
+    // Release archives can wrap the CSVs in an MDD directory.
+    var nested = new File(dir, "MDD");
+    if (nested.isDirectory()) dir = nested;
     for (var f : dir.listFiles()) {
       if (f.isFile() && f.getName().endsWith(".csv")) {
         if (f.getName().startsWith("META_")) {
@@ -173,82 +178,56 @@ public class Generator extends AbstractColdpGenerator {
     writer.next();
 
 
-    var csv = newCsvParser();
     try (var in = UTF8IoUtils.readerFromFile(fSpecies)) {
-      IterableResult<String[], ParsingContext> it = csv.iterate(in);
-      var iter = it.iterator();
-      iter.next(); // header row
-      while (iter.hasNext()) {
-        var row = iter.next();
-        var line = iter.getContext().currentLine();
-        //sciName,id,phylosort,mainCommonName,otherCommonNames,subclass,infraclass,magnorder,superorder,order,suborder,infraorder,parvorder,
-        //sciNa 0, 1,phyloso 2,mainCommonNa 3,otherCommonNam 4,subcla 5,infracla 6,magnord 7,superord 8,ord 9,subor 10,infraor 11,parvor 12,
-
-        //superfamily,family,subfamily,tribe,genus,subgenus,specificEpithet,authoritySpeciesAuthor,authoritySpeciesYear,authorityParentheses,
-        //superfam 13,fam 14,subfam 15,tr 16,ge 17,subge 18,specificEpit 19,authoritySpeciesAut 20,authoritySpeciesY 21,authorityParenthe 22,
-
-        //originalNameCombination,authoritySpeciesCitation,authoritySpeciesLink,typeVoucher,typeKind,typeVoucherURIs,typeLocality,
-        //originalNameCombinat 23,authoritySpeciesCitat 24,authoritySpeciesL 25,typeVouc 26,typeK 27,typeVoucherU 28,typeLocal 29,
-
-        final var taxonID = clean(row[1]);
-        final var sciname = clean(row[0].replaceAll("_", " "));
+      for (var row : dataParser().iterateRecords(in)) {
+        final var taxonID = clean(row.getString("id"));
+        final var sciname = clean(row.getString("sciName").replaceAll("_", " "));
         writer.set(ColdpTerm.ID, taxonID);
         writer.set(ColdpTerm.rank, "species");
         writer.set(ColdpTerm.scientificName, sciname);
-        writer.set(ColdpTerm.ordinal, clean(row[2]));
+        writer.set(ColdpTerm.ordinal, clean(row.getString("phylosort")));
         // flat classification - not all exist as coldp terms
         writer.set(ColdpTerm.class_, "Mammalia");
-        writer.set(ColdpTerm.subclass, clean(row[5]));
-        //writer.set(ColdpTerm.infraclass,clean( row[6]));
-        //writer.set(ColdpTerm.magnorder,clean( row[7]));
-        //writer.set(ColdpTerm.superorder,clean( row[8]));
-        writer.set(ColdpTerm.order, clean(row[9]));
-        writer.set(ColdpTerm.suborder, clean(row[10]));
-        //writer.set(ColdpTerm.infraorder,clean( row[11]));
-        //writer.set(ColdpTerm.parvorder,clean( row[12]));
-        writer.set(ColdpTerm.superfamily, clean(row[13]));
-        writer.set(ColdpTerm.family, clean(row[14]));
-        writer.set(ColdpTerm.subfamily, clean(row[15]));
-        writer.set(ColdpTerm.tribe, clean(row[16]));
-        writer.set(ColdpTerm.genus, clean(row[17]));
-        writer.set(ColdpTerm.subgenus, clean(row[18]));
+        writer.set(ColdpTerm.subclass, clean(row.getString("subclass")));
+        writer.set(ColdpTerm.order, clean(row.getString("order")));
+        writer.set(ColdpTerm.suborder, clean(row.getString("suborder")));
+        writer.set(ColdpTerm.superfamily, clean(row.getString("superfamily")));
+        writer.set(ColdpTerm.family, clean(row.getString("family")));
+        writer.set(ColdpTerm.subfamily, clean(row.getString("subfamily")));
+        writer.set(ColdpTerm.tribe, clean(row.getString("tribe")));
+        writer.set(ColdpTerm.genus, clean(row.getString("genus")));
+        writer.set(ColdpTerm.subgenus, clean(row.getString("subgenus")));
 
-        writer.set(ColdpTerm.specificEpithet, clean(row[19]));
+        writer.set(ColdpTerm.specificEpithet, clean(row.getString("specificEpithet")));
 
-        writeAuthorship(bool(row[22]), clean(row[20]), clean(row[21]));
+        writeAuthorship(bool(row.getString("authorityParentheses")),
+            clean(row.getString("authoritySpeciesAuthor")), clean(row.getString("authoritySpeciesYear")));
 
-        var citation = clean(row[24]);
+        var citation = clean(row.getString("authoritySpeciesCitation"));
         if (citation != null) {
           writer.set(ColdpTerm.nameReferenceID, refCache.get(citation));
         }
 
-        writer.set(ColdpTerm.link, clean(row[25]));
+        writer.set(ColdpTerm.link, clean(row.getString("authoritySpeciesLink")));
 
-        var voucher = clean(row[26]);
+        var voucher = clean(row.getString("typeVoucher"));
         if (voucher != null) {
           tWriter.set(ColdpTerm.ID, voucher);
           tWriter.set(ColdpTerm.nameID, taxonID);
           tWriter.set(ColdpTerm.citation, voucher);
-          tWriter.set(ColdpTerm.status, clean(row[27]));
-          tWriter.set(ColdpTerm.link, clean(row[28]));
-          tWriter.set(ColdpTerm.locality, clean(row[29]));
-          tWriter.set(ColdpTerm.latitude, clean(row[30]));
-          tWriter.set(ColdpTerm.longitude, clean(row[31]));
+          tWriter.set(ColdpTerm.status, clean(row.getString("typeKind")));
+          tWriter.set(ColdpTerm.link, clean(row.getString("typeVoucherURIs")));
+          tWriter.set(ColdpTerm.locality, clean(row.getString("typeLocality")));
+          tWriter.set(ColdpTerm.latitude, clean(row.getString("typeLocalityLatitude")));
+          tWriter.set(ColdpTerm.longitude, clean(row.getString("typeLocalityLongitude")));
           tWriter.next();
         }
-        writer.set(ColdpTerm.extinct, bool(row[43]));
-        //writer.set(ColdpTerm.nameRemarks, clean(row[32]));
-        writer.set(ColdpTerm.remarks, clean(row[34]));
+        writer.set(ColdpTerm.extinct, bool(row.getString("extinct")));
+        writer.set(ColdpTerm.remarks, clean(row.getString("taxonomyNotes")));
         writer.next();
 
-        //typeLocalityLatitude,typeLocalityLongitude,nominalNames,subspecies,taxonomyNotes,taxonomyNotesCitation,distributionNotes,
-        //typeLocalityLatit 30,typeLocalityLongit 31,nominalNa 32,subspec 33,taxonomyNo 34,taxonomyNotesCitat 35,distributionNo 36,
-
-        //distributionNotesCitation,subregionDistribution,countryDistribution,continentDistribution,biogeographicRealm,iucnStatus,
-        //distributionNotesCitat 37,subregionDistribut 38,countryDistribut 39,continentDistribut 40,biogeographicRe 41,iucnSta 42,
-
         // DISTRIBUTION
-        var realms = clean(row[41]);
+        var realms = clean(row.getString("biogeographicRealm"));
         if (realms != null) {
           for (var r : realms.split("\\|")) {
             dWriter.set(ColdpTerm.taxonID, taxonID);
@@ -257,7 +236,7 @@ public class Generator extends AbstractColdpGenerator {
             dWriter.next();
           }
         }
-        var countries = clean(row[39]);
+        var countries = clean(row.getString("countryDistribution"));
         if (countries != null) {
           for (var c : countries.split("\\|")) {
             dWriter.set(ColdpTerm.taxonID, taxonID);
@@ -266,7 +245,7 @@ public class Generator extends AbstractColdpGenerator {
             dWriter.next();
           }
         }
-        var dnotes = clean(row[36]);
+        var dnotes = clean(row.getString("distributionNotes"));
         if (dnotes != null) {
           dWriter.set(ColdpTerm.taxonID, taxonID);
           dWriter.set(ColdpTerm.gazetteer, Gazetteer.TEXT);
@@ -274,27 +253,12 @@ public class Generator extends AbstractColdpGenerator {
           dWriter.next();
         }
 
-        //extinct,domestic,flagged,CMW_sciName,diffSinceCMW,MSW3_matchtype,MSW3_sciName,diffSinceMSW3
-        //exti 43,domes 44,flag 45,CMW_sciN 46,diffSince 47,MSW3_matcht 48,MSW3_sciN 49,diffSinceM 50
-
-
-        // subspecies exist?
-        var subspecies = clean(row[32]);
-        if (subspecies != null) {
-          int sspID = 0;
-          for (String ssp : subspecies.split("\\|")) {
-            writer.set(ColdpTerm.ID, taxonID+"-"+sspID++);
-            writer.set(ColdpTerm.parentID, taxonID);
-            writer.set(ColdpTerm.rank, "subspecies");
-            writer.set(ColdpTerm.scientificName, sciname + " " + ssp);
-            writer.next();
-          }
-        }
+        // Subspecies are annotated prose and cannot be split into accepted epithets.
 
         // VERNACULARS
         List<String> verns = new ArrayList<>();
-        verns.add(clean(row[3]));
-        var addVerns = clean(row[4]);
+        verns.add(clean(row.getString("mainCommonName")));
+        var addVerns = clean(row.getString("otherCommonNames"));
         if (addVerns != null) {
           verns.addAll(Arrays.stream(addVerns.split("\\|")).toList());
         }
@@ -310,38 +274,17 @@ public class Generator extends AbstractColdpGenerator {
     }
 
     // SYNONYM FILE
-    csv = newCsvParser();
     try (var in = UTF8IoUtils.readerFromFile(fSyn)) {
-      IterableResult<String[], ParsingContext> it = csv.iterate(in);
-      var iter = it.iterator();
-      iter.next(); // header row
+      var iter = dataParser().iterateRecords(in).iterator();
       while (iter.hasNext()) {
-        var row = iter.next();
+        var row = synonym(iter.next());
         var line = iter.getContext().currentLine();
-
-        //MDD_syn_ID,MDD_species,MDD_root_name,MDD_author,MDD_year,MDD_authority_parentheses,MDD_nomenclature_status,MDD_validity,
-        //MDD_syn_ 0,MDD_speci 1,MDD_root_na 2,MDD_auth 3,MDD_ye 4,MDD_authority_parenthes 5,MDD_nomenclature_stat 6,MDD_validi 7,
-
-        //MDD_original_combination,MDD_original_rank,MDD_authority_citation,MDD_unchecked_authority_citation,MDD_sourced_unverified_citations,MDD_citation_group,
-        //MDD_original_combinati 8,MDD_original_ra 9,MDD_authority_citat 10,MDD_unchecked_authority_citat 11,MDD_sourced_unverified_citati 12,MDD_citation_gr 13,
-
-        //MDD_citation_kind,MDD_authority_page,MDD_authority_link,MDD_authority_page_link,MDD_unchecked_authority_page_link,MDD_old_type_locality,
-        //MDD_citation_k 14,MDD_authority_p 15,MDD_authority_l 16,MDD_authority_page_l 17,MDD_unchecked_authority_page_l 18,MDD_old_type_local 19,
-
-        //MDD_original_type_locality,MDD_unchecked_type_locality,MDD_emended_type_locality,MDD_type_latitude,MDD_type_longitude,MDD_type_country,
-        //MDD_original_type_local 20,MDD_unchecked_type_local 21,MDD_emended_type_local 22,MDD_type_latit 23,MDD_type_longit 24,MDD_type_coun 25,
-
-        //MDD_type_subregion,MDD_type_subregion2,MDD_holotype,MDD_type_kind,MDD_type_specimen_link,MDD_order,MDD_family,MDD_genus,
-        //MDD_type_subreg 26,MDD_type_subregi 27,MDD_holot 28,MDD_type_k 29,MDD_type_specimen_l 30,MDD_or 31,MDD_fam 32,MDD_ge 33,
-
-        //MDD_specificEpithet,MDD_subspecificEpithet,MDD_variant_of,MDD_senior_homonym,MDD_variant_name_citations,Hesp_id,MDD_species_id,MDD_name_usages,MDD_comments
-        //MDD_specificEpit 34,MDD_subspecificEpit 35,MDD_variant 36,MDD_senior_homo 37,MDD_variant_name_citati 38,Hesp 39,MDD_species 40,MDD_name_usa 41,MDD_comme 42
-        var status = clean(row[7]);
+        var status = row.status();
         if (status != null && status.equalsIgnoreCase("species")) {
-          LOG.warn("Ignore bad species entry in synonyms file: {}", line);
+          // Already included from the species table.
           continue;
         }
-        var synRank = clean(row[9]);
+        var synRank = row.rank();
         if (synRank != null && (
                 synRank.equalsIgnoreCase("synonym_species") ||
                 synRank.equalsIgnoreCase("informal_species")
@@ -350,24 +293,52 @@ public class Generator extends AbstractColdpGenerator {
           continue;
         }
 
-        writer.set(ColdpTerm.ID, clean(row[0]));
-        writer.set(ColdpTerm.parentID, ObjectUtils.coalesce(clean(row[40]), incertaeSedisID));
-        writeAuthorship(bool(row[5]), clean(row[3]), clean(row[4]));
-        writer.set(ColdpTerm.nameStatus, clean(row[6]));
+        writer.set(ColdpTerm.ID, row.id());
+        writer.set(ColdpTerm.parentID, ObjectUtils.coalesce(row.speciesId(), incertaeSedisID));
+        writeAuthorship(row.parentheses(), row.author(), row.year());
+        writer.set(ColdpTerm.nameStatus, row.nameStatus());
         writer.set(ColdpTerm.status, status);
 
-        writer.set(ColdpTerm.scientificName, name(row[8]));
+        writer.set(ColdpTerm.scientificName, row.scientificName());
         writer.set(ColdpTerm.rank, synRank);
 
-        var citation = clean(row[10]);
+        var citation = row.citation();
         if (citation != null) {
           writer.set(ColdpTerm.nameReferenceID, refCache.get(citation));
         }
-        writer.set(ColdpTerm.remarks, clean(row[42]));
+        writer.set(ColdpTerm.remarks, row.comments());
 
         writer.next();
       }
     }
+  }
+
+  record Synonym(String id, String speciesId, String status, String nameStatus, String rank,
+                 String scientificName, boolean parentheses, String author, String year,
+                 String citation, String comments) {}
+
+  // Both MDD tables gain columns between releases. Use their headers to avoid
+  // silently shifting fields, especially the accepted species ID.
+  static CsvParser dataParser() {
+    // Name usage lists can reach 30,000 characters.
+    return CsvUtils.newCsvParser(65536, true);
+  }
+
+  static Synonym synonym(Record row) {
+    var status = clean(row.getString("MDD_validity"));
+    // These are distinct in MDD but share a ColDP taxonomic status.
+    // Keep the more precise nomenclatural status in nameStatus.
+    if (status != null) {
+      status = switch (status.toLowerCase(Locale.ROOT)) {
+        case "name_combination", "variant_spelling", "misspelling", "reranking" -> "synonym";
+        default -> status;
+      };
+    }
+    return new Synonym(clean(row.getString("MDD_syn_ID")), clean(row.getString("MDD_species_id")), status,
+        clean(row.getString("MDD_nomenclature_status")), clean(row.getString("MDD_original_rank")),
+        name(row.getString("MDD_original_combination")), bool(row.getString("MDD_authority_parentheses")),
+        clean(row.getString("MDD_author")), clean(row.getString("MDD_year")), clean(row.getString("MDD_authority_citation")),
+        clean(row.getString("MDD_comments")));
   }
 
   private void writeAuthorship(boolean parenthis, String author, String year) {
@@ -417,16 +388,16 @@ public class Generator extends AbstractColdpGenerator {
 
     // read META
     Date issued = null;
-    var csv = newCsvParser();
+    var csv = CsvUtils.newCsvParser(24000);
     try (var in = UTF8IoUtils.readerFromFile(fMeta)) {
       IterableResult<String[], ParsingContext> it = csv.iterate(in);
       for (var row : it) {
         if (row[0] != null) {
           if (row[0].equals("Tabs")) {
-            LOG.warn("Could not find release date");
+            // Recent versions provide the date in release.toml instead.
             break;
           } else {
-            var format = new SimpleDateFormat("dd-MMMM-yy");
+            var format = new SimpleDateFormat("dd-MMMM-yy", Locale.ENGLISH);
             issued = format.parse(row[0]);
             break;
           }
@@ -434,14 +405,24 @@ public class Generator extends AbstractColdpGenerator {
       }
     }
 
-    metadata.put("issued", new SimpleDateFormat("yyyy-MM-dd").format(issued));
+    if (issued != null) {
+      metadata.put("issued", new SimpleDateFormat("yyyy-MM-dd").format(issued));
+    } else {
+      var release = fMeta.toPath().resolveSibling("release.toml");
+      if (Files.exists(release)) {
+        var date = releaseDate(Files.readString(release));
+        if (date != null) metadata.put("issued", date);
+      }
+    }
 
     addSource(new DOI("https://doi.org/10.1101/2025.02.27.640393"));
     addSource(new DOI("https://doi.org/10.1093/jmammal/gyx147"));
     super.addMetadata();
   }
 
-  private CsvParser newCsvParser() {
-    return CsvUtils.newCsvParser(24000);
+  static String releaseDate(String toml) {
+    var date = Pattern.compile("(?m)^\\h*release_date\\h*=\\h*[\"']?(\\d{4}-\\d{2}-\\d{2})").matcher(toml);
+    return date.find() ? LocalDate.parse(date.group(1)).toString() : null;
   }
+
 }
