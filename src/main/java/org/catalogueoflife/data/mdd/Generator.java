@@ -29,6 +29,8 @@ import life.catalogue.api.vocab.area.Gazetteer;
 import life.catalogue.api.vocab.TaxonomicStatus;
 import life.catalogue.coldp.ColdpTerm;
 import life.catalogue.common.io.CompressionUtil;
+import life.catalogue.common.io.CsvWriter;
+import life.catalogue.common.io.TermWriter;
 import life.catalogue.common.io.UTF8IoUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.catalogueoflife.data.AbstractColdpGenerator;
@@ -158,8 +160,9 @@ public class Generator extends AbstractColdpGenerator {
         ColdpTerm.area,
         ColdpTerm.areaID
     ));
-    var tWriter = additionalWriter(ColdpTerm.TypeMaterial, List.of(
-        ColdpTerm.ID,
+    // Vouchers can be repeated descriptions, e.g. "lost (number not known)".
+    // Keep the citation but let the importer assign the optional specimen ID.
+    var typeColumns = List.of(
         ColdpTerm.nameID,
         ColdpTerm.status,
         ColdpTerm.citation,
@@ -167,7 +170,7 @@ public class Generator extends AbstractColdpGenerator {
         ColdpTerm.latitude,
         ColdpTerm.longitude,
         ColdpTerm.link
-    ));
+    );
 
     // create incertae_sedis record to hold unknown ones
     final String incertaeSedisID = "incertae_sedis";
@@ -177,8 +180,11 @@ public class Generator extends AbstractColdpGenerator {
     writer.set(ColdpTerm.status, TaxonomicStatus.PROVISIONALLY_ACCEPTED);
     writer.next();
 
-
-    try (var in = UTF8IoUtils.readerFromFile(fSpecies)) {
+    // Some localities start with an unmatched quote. Use CSV to escape it
+    // explicitly, so quote detection cannot absorb subsequent records.
+    try (var in = UTF8IoUtils.readerFromFile(fSpecies);
+         var tWriter = new TermWriter(CsvWriter.fromFile(new File(dir, "TypeMaterial.csv")),
+             ColdpTerm.TypeMaterial, typeColumns)) {
       for (var row : dataParser().iterateRecords(in)) {
         final var taxonID = clean(row.getString("id"));
         final var sciname = clean(row.getString("sciName").replaceAll("_", " "));
@@ -212,7 +218,6 @@ public class Generator extends AbstractColdpGenerator {
 
         var voucher = clean(row.getString("typeVoucher"));
         if (voucher != null) {
-          tWriter.set(ColdpTerm.ID, voucher);
           tWriter.set(ColdpTerm.nameID, taxonID);
           tWriter.set(ColdpTerm.citation, voucher);
           tWriter.set(ColdpTerm.status, clean(row.getString("typeKind")));
