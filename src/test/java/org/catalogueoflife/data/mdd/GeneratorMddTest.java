@@ -1,6 +1,7 @@
 package org.catalogueoflife.data.mdd;
 
 import org.catalogueoflife.data.GeneratorConfig;
+import org.catalogueoflife.data.utils.CsvUtils;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -79,6 +80,8 @@ public class GeneratorMddTest {
       entry(out, "MDD_v2.5.csv", """
           id,sciName,subtribe,genus,specificEpithet,subgenus,phylosort,subclass,order,suborder,superfamily,family,subfamily,tribe,authorityParentheses,authoritySpeciesAuthor,authoritySpeciesYear,authoritySpeciesCitation,authoritySpeciesLink,typeVoucher,typeKind,typeVoucherURIs,typeLocality,typeLocalityLatitude,typeLocalityLongitude,extinct,taxonomyNotes,biogeographicRealm,countryDistribution,distributionNotes,mainCommonName,otherCommonNames,nominalNames,subspecies
           1000001,Mus_musculus,Murina,Mus,musculus,NA,1,Theria,Rodentia,NA,NA,Muridae,Murinae,Murini,0,Linnaeus,1758,NA,NA,NA,NA,NA,NA,NA,NA,0,NA,NA,NA,NA,House mouse,NA,example|other,NA
+          1000002,Mus_alpha,Murina,Mus,alpha,NA,2,Theria,Rodentia,NA,NA,Muridae,Murinae,Murini,0,Author,1901,NA,NA,lost (number not known),holotype,NA,\"\"\"Locality A, north",NA,NA,0,NA,NA,NA,NA,NA,NA,NA,NA
+          1000003,Mus_beta,Murina,Mus,beta,NA,3,Theria,Rodentia,NA,NA,Muridae,Murinae,Murini,0,Author,1901,NA,NA,lost (number not known),holotype,NA,Locality B,NA,NA,0,NA,NA,NA,NA,NA,NA,NA,NA
           """);
       entry(out, "Species_Syn_Current_v2.5.csv", String.join(",", HEADER) + "\n"
           + String.join(",", row("variant_spelling")));
@@ -90,9 +93,23 @@ public class GeneratorMddTest {
       }
     }.run();
     var lines = Files.readAllLines(cfg.archiveDir().toPath().resolve("NameUsage.tsv"));
-    assertEquals(4, lines.size()); // header, incertae sedis, species, synonym
+    assertEquals(6, lines.size()); // header, incertae sedis, three species, synonym
     assertTrue(lines.get(2).contains("\tMus\t"));
-    assertTrue(lines.get(3).startsWith("12\t1000001\tsynonym\tjustified_emendation\tspecies\tMus example"));
+    assertTrue(lines.get(5).startsWith("12\t1000001\tsynonym\tjustified_emendation\tspecies\tMus example"));
+
+    try (var in = Files.newBufferedReader(cfg.archiveDir().toPath().resolve("TypeMaterial.csv"))) {
+      var types = CsvUtils.newCsvParser(1024, true).parseAllRecords(in);
+      assertEquals(2, types.size());
+      assertFalse(types.getFirst().getMetaData().containsColumn("col:ID"));
+      assertEquals("1000002", types.getFirst().getString("col:nameID"));
+      assertEquals("\"Locality A, north", types.getFirst().getString("col:locality"));
+      assertEquals("1000003", types.getLast().getString("col:nameID"));
+      assertEquals("Locality B", types.getLast().getString("col:locality"));
+      for (var type : types) {
+        assertEquals("lost (number not known)", type.getString("col:citation"));
+        assertEquals("holotype", type.getString("col:status"));
+      }
+    }
   }
 
   private static void entry(ZipOutputStream out, String name, String data) throws Exception {
